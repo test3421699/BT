@@ -29,7 +29,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.BluetoothConnected
 import androidx.compose.material.icons.filled.Close
@@ -60,6 +63,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -123,6 +127,7 @@ fun MainScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
     val errorMessage by viewModel.errorMessage.collectAsState()
 
     val isConfigDialogOpen by viewModel.isConfigDialogOpen.collectAsState()
+    val configDialogInitialTab by viewModel.configDialogInitialTab.collectAsState()
     val cmdForward by viewModel.cmdForward.collectAsState()
     val cmdBackward by viewModel.cmdBackward.collectAsState()
     val cmdLeft by viewModel.cmdLeft.collectAsState()
@@ -137,6 +142,7 @@ fun MainScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
     val trimPrefix by viewModel.trimPrefix.collectAsState()
     val customButtons by viewModel.customButtons.collectAsState()
     val customSliders by viewModel.customSliders.collectAsState()
+    val customMessageBoxes by viewModel.customMessageBoxes.collectAsState()
     val isControllerStarted by viewModel.isControllerStarted.collectAsState()
 
     // Permission launcher for Bluetooth permissions (Android 12+)
@@ -336,7 +342,14 @@ fun MainScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
             StartControllerCard(
                 isStarted = isControllerStarted,
                 isConnected = connectionState == ConnectionState.CONNECTED,
-                onToggleStart = { viewModel.toggleControllerStart() },
+                onToggleStart = {
+                    if (connectionState != ConnectionState.CONNECTED && !isControllerStarted) {
+                        Toast.makeText(context, "Cannot start: Please connect to a Bluetooth device first!", Toast.LENGTH_SHORT).show()
+                        onConnectClick()
+                    } else {
+                        viewModel.toggleControllerStart()
+                    }
+                },
                 currentSpeed = currentSpeed,
                 speedPrefix = speedPrefix,
                 steeringTrim = steeringTrim,
@@ -382,13 +395,26 @@ fun MainScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 1.5.sp
                     )
-                    if (!isControllerStarted) {
-                        Text(
-                            text = "(LOCKED - PRESS START)",
-                            color = Color(0x66FFFFFF),
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (!isControllerStarted) {
+                            Text(
+                                text = "(LOCKED)",
+                                color = Color(0x66FFFFFF),
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        IconButton(
+                            onClick = { viewModel.openConfigDialog(initialTab = 4) },
+                            modifier = Modifier.testTag("custom_msg_settings_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Settings,
+                                contentDescription = "Configure Custom Message Boxes",
+                                tint = TechCyan,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
 
@@ -523,9 +549,126 @@ fun MainScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
                     }
                 }
 
-                if (customButtons.isEmpty() && customSliders.isEmpty()) {
+                if (customMessageBoxes.isNotEmpty()) {
+                    if (customButtons.isNotEmpty() || customSliders.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(16.dp))
+                    }
+
                     Text(
-                        text = "No custom buttons or sliders added yet. Tap settings ⚙️ next to the title to create your custom dashboard!",
+                        text = "CUSTOM MESSAGES",
+                        color = TechCyan,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.sp,
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    )
+
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        customMessageBoxes.forEach { msgBox ->
+                            var messageText by remember(msgBox.id) { mutableStateOf("") }
+
+                            val sendAction = {
+                                if (messageText.isNotBlank()) {
+                                    val fullCmd = "${msgBox.prefix}$messageText"
+                                    viewModel.sendCustomMessage(msgBox.prefix, messageText)
+                                    Toast.makeText(context, "Sent: $fullCmd", Toast.LENGTH_SHORT).show()
+                                    messageText = ""
+                                } else {
+                                    Toast.makeText(context, "Please enter a message to send!", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = msgBox.label.uppercase(),
+                                        color = Color(0xBBFFFFFF),
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    if (msgBox.prefix.isNotEmpty()) {
+                                        Text(
+                                            text = "PREFIX: ${msgBox.prefix}",
+                                            color = TechCyan.copy(alpha = 0.85f),
+                                            fontSize = 9.sp,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.height(6.dp))
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedTextField(
+                                        value = messageText,
+                                        onValueChange = { messageText = it },
+                                        placeholder = {
+                                            Text(
+                                                text = "Type message...",
+                                                color = Color(0x44FFFFFF),
+                                                fontSize = 12.sp
+                                            )
+                                        },
+                                        singleLine = true,
+                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                                        keyboardActions = KeyboardActions(onSend = { sendAction() }),
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedTextColor = White,
+                                            unfocusedTextColor = White,
+                                            focusedContainerColor = DarkBg,
+                                            unfocusedContainerColor = DarkBg,
+                                            focusedBorderColor = TechCyan,
+                                            unfocusedBorderColor = Color(0x1AFFFFFF),
+                                            cursorColor = TechCyan
+                                        ),
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("custom_msg_input_${msgBox.id}")
+                                    )
+
+                                    Button(
+                                        onClick = sendAction,
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = TechCyan,
+                                            contentColor = DarkBg
+                                        ),
+                                        shape = RoundedCornerShape(12.dp),
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("custom_msg_send_${msgBox.id}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.Send,
+                                            contentDescription = "Send message",
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "SEND",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (customButtons.isEmpty() && customSliders.isEmpty() && customMessageBoxes.isEmpty()) {
+                    Text(
+                        text = "No custom controls added yet. Tap settings ⚙️ to add custom buttons, sliders, or message boxes!",
                         color = Color(0x55FFFFFF),
                         fontSize = 10.sp,
                         textAlign = TextAlign.Center,
@@ -863,6 +1006,8 @@ fun MainScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
                 trimPrefix = trimPrefix,
                 customButtons = customButtons,
                 customSliders = customSliders,
+                customMessageBoxes = customMessageBoxes,
+                initialTab = configDialogInitialTab,
                 viewModel = viewModel,
                 onDismiss = { viewModel.closeConfigDialog() }
             )
@@ -882,7 +1027,6 @@ fun StartControllerCard(
     customSliders: List<CustomSlider>,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
     var isPressedState by remember { mutableStateOf(false) }
     val scaleFactor by animateFloatAsState(
         targetValue = if (isPressedState) 0.96f else 1.0f,
@@ -1466,11 +1610,13 @@ fun ButtonConfigDialog(
     trimPrefix: String,
     customButtons: List<CustomButton>,
     customSliders: List<CustomSlider>,
+    customMessageBoxes: List<CustomMessageBox>,
+    initialTab: Int = 0,
     viewModel: MainViewModel,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    var activeTab by remember { mutableStateOf(0) } // 0: Directions, 1: Default Sliders, 2: Custom Buttons, 3: Custom Sliders
+    var activeTab by remember(initialTab) { mutableStateOf(initialTab) } // 0: Directions, 1: Default Sliders, 2: Custom Buttons, 3: Custom Sliders, 4: Message Boxes
 
     // Direction states
     var forward by remember { mutableStateOf(currentForward) }
@@ -1498,6 +1644,10 @@ fun ButtonConfigDialog(
     var newSldMin by remember { mutableStateOf("") }
     var newSldMax by remember { mutableStateOf("") }
     var newSldDef by remember { mutableStateOf("") }
+
+    // Add Custom Message Box form states
+    var newMsgLabel by remember { mutableStateOf("") }
+    var newMsgPref by remember { mutableStateOf("") }
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -1556,11 +1706,12 @@ fun ButtonConfigDialog(
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    val tabs = listOf("DIRECTIONS", "DEFAULT SLIDERS", "CUSTOM BUTTONS", "CUSTOM SLIDERS")
+                    val tabs = listOf("DIRECTIONS", "DEFAULT SLIDERS", "CUSTOM BUTTONS", "CUSTOM SLIDERS", "MESSAGE BOXES")
                     tabs.forEachIndexed { index, title ->
                         val isSelected = activeTab == index
                         Box(
                             modifier = Modifier
+                                .minimumInteractiveComponentSize()
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(if (isSelected) Color(0xFF2A2A3A) else Color.Transparent)
                                 .clickable { activeTab = index }
@@ -1856,6 +2007,90 @@ fun ButtonConfigDialog(
                                             Text("Prefix: '${slider.prefix}' | Range: ${slider.min} to ${slider.max}", color = TechCyan, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
                                         }
                                         IconButton(onClick = { viewModel.deleteCustomSlider(slider.id) }) {
+                                            Icon(Icons.Default.Delete, contentDescription = "Delete", tint = StopRed, modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        4 -> {
+                            // Custom Message Boxes Tab
+                            Text(
+                                text = "MANAGE CUSTOM MESSAGE BOXES",
+                                color = TechCyan,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Add text boxes to send custom messages over Bluetooth with an optional command prefix when you tap Send.",
+                                color = GrayMuted,
+                                fontSize = 11.sp,
+                                lineHeight = 16.sp
+                            )
+
+                            // Add New Custom Message Box Form
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(DarkBg, RoundedCornerShape(14.dp))
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text("ADD NEW MESSAGE BOX", color = White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                ConfigInputField(label = "Display Label (e.g. LCD Message)", value = newMsgLabel, onValueChange = { newMsgLabel = it })
+                                ConfigInputField(label = "Command Prefix (e.g. M:)", value = newMsgPref, onValueChange = { newMsgPref = it })
+                                Button(
+                                    onClick = {
+                                        if (newMsgLabel.isNotBlank()) {
+                                            viewModel.addCustomMessageBox(newMsgLabel.trim(), newMsgPref)
+                                            newMsgLabel = ""
+                                            newMsgPref = ""
+                                            Toast.makeText(context, "Custom message box added!", Toast.LENGTH_SHORT).show()
+                                        } else {
+                                            Toast.makeText(context, "Please enter a display label!", Toast.LENGTH_SHORT).show()
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("add_custom_msg_box_btn"),
+                                    colors = ButtonDefaults.buttonColors(containerColor = TechCyan),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Text("ADD MESSAGE BOX", color = DarkBg, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            // List current custom message boxes
+                            Text("CURRENT MESSAGE BOXES (${customMessageBoxes.size})", color = White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            if (customMessageBoxes.isEmpty()) {
+                                Text("No custom message boxes created yet.", color = GrayMuted, fontSize = 11.sp)
+                            } else {
+                                customMessageBoxes.forEach { msgBox ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(Color(0xFF2A2A3A), RoundedCornerShape(12.dp))
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(msgBox.label, color = White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                            Text(
+                                                text = if (msgBox.prefix.isNotEmpty()) {
+                                                    "Prefix: '${msgBox.prefix}' → ${msgBox.prefix}<message>"
+                                                } else {
+                                                    "Prefix: (none) → <message>"
+                                                },
+                                                color = TechCyan,
+                                                fontSize = 10.sp,
+                                                fontFamily = FontFamily.Monospace
+                                            )
+                                        }
+                                        IconButton(onClick = { viewModel.deleteCustomMessageBox(msgBox.id) }) {
                                             Icon(Icons.Default.Delete, contentDescription = "Delete", tint = StopRed, modifier = Modifier.size(18.dp))
                                         }
                                     }

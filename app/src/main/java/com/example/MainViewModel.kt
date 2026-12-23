@@ -28,6 +28,12 @@ data class CustomSlider(
     val current: Int
 )
 
+data class CustomMessageBox(
+    val id: String,
+    val label: String,
+    val prefix: String
+)
+
 enum class DriveMode(val label: String, val description: String) {
     CLICK_TOGGLE(
         "Click to Start / Stop",
@@ -131,14 +137,21 @@ class MainViewModel(private val context: Context) : ViewModel() {
     private val _customSliders = MutableStateFlow<List<CustomSlider>>(emptyList())
     val customSliders: StateFlow<List<CustomSlider>> = _customSliders.asStateFlow()
 
+    private val _customMessageBoxes = MutableStateFlow<List<CustomMessageBox>>(emptyList())
+    val customMessageBoxes: StateFlow<List<CustomMessageBox>> = _customMessageBoxes.asStateFlow()
+
     // Dialog state for command configuration settings
     private val _isConfigDialogOpen = MutableStateFlow(false)
     val isConfigDialogOpen: StateFlow<Boolean> = _isConfigDialogOpen.asStateFlow()
+
+    private val _configDialogInitialTab = MutableStateFlow(0)
+    val configDialogInitialTab: StateFlow<Int> = _configDialogInitialTab.asStateFlow()
 
     init {
         // Load custom components
         _customButtons.value = loadCustomButtons()
         _customSliders.value = loadCustomSliders()
+        _customMessageBoxes.value = loadCustomMessageBoxes()
 
         // Automatically check paired devices if permissions are already granted
         refreshPairedDevices()
@@ -158,7 +171,7 @@ class MainViewModel(private val context: Context) : ViewModel() {
     fun toggleControllerStart() {
         if (bluetoothManager.connectionState.value != ConnectionState.CONNECTED && !_isControllerStarted.value) {
             Toast.makeText(context, "Cannot start: Please connect to a Bluetooth device first!", Toast.LENGTH_SHORT).show()
-            _isDevicePickerOpen.value = true
+            openDevicePicker()
             return
         }
         if (_isControllerStarted.value) {
@@ -175,40 +188,48 @@ class MainViewModel(private val context: Context) : ViewModel() {
     fun startController() {
         if (bluetoothManager.connectionState.value != ConnectionState.CONNECTED) {
             Toast.makeText(context, "Cannot start: Please connect to a Bluetooth device first!", Toast.LENGTH_SHORT).show()
-            _isDevicePickerOpen.value = true
+            openDevicePicker()
             return
         }
 
         _isControllerStarted.value = true
 
         viewModelScope.launch {
+            fun canContinue(): Boolean =
+                _isControllerStarted.value && bluetoothManager.connectionState.value == ConnectionState.CONNECTED
+
             // 1. Send Stop command first to ensure safe stationary startup
             _activeMovement.value = "S"
             bluetoothManager.sendCommand(resolveCommand("S"))
             delay(75)
+            if (!canContinue()) return@launch
 
             // 2. Send presetted Speed value
             val speedCmd = "${_speedPrefix.value}${_currentSpeed.value}"
             bluetoothManager.sendCommand(speedCmd)
             delay(75)
+            if (!canContinue()) return@launch
 
             // 3. Send presetted Steering Trim value
             val trimCmd = "${_trimPrefix.value}${_steeringTrim.value}"
             bluetoothManager.sendCommand(trimCmd)
             delay(75)
+            if (!canContinue()) return@launch
 
             // 4. Send all presetted Custom Slider values along with their configured prefixes
             val currentSliders = _customSliders.value
-            currentSliders.forEach { slider ->
+            for (slider in currentSliders) {
                 val sliderCmd = "${slider.prefix}${slider.current}"
                 bluetoothManager.sendCommand(sliderCmd)
                 delay(75)
+                if (!canContinue()) return@launch
             }
 
             // 5. Send robot operating mode if set
             if (_robotMode.value.isNotBlank()) {
                 bluetoothManager.sendCommand(_robotMode.value)
                 delay(75)
+                if (!canContinue()) return@launch
             }
 
             val slidersSummary = if (currentSliders.isNotEmpty()) {
@@ -300,7 +321,8 @@ class MainViewModel(private val context: Context) : ViewModel() {
         _errorMessage.value = null
     }
 
-    fun openConfigDialog() {
+    fun openConfigDialog(initialTab: Int = 0) {
+        _configDialogInitialTab.value = initialTab
         _isConfigDialogOpen.value = true
     }
 
@@ -570,5 +592,65 @@ class MainViewModel(private val context: Context) : ViewModel() {
             } else it
         }
         saveCustomSliders(currentList)
+    }
+
+    // --- Custom Message Boxes Persistence ---
+    private fun loadCustomMessageBoxes(): List<CustomMessageBox> {
+        val jsonStr = sharedPrefs.getString("custom_message_boxes", "[]") ?: "[]"
+        val list = mutableListOf<CustomMessageBox>()
+        try {
+            val array = JSONArray(jsonStr)
+            for (i in 0 until array.length()) {
+                val obj = array.getJSONObject(i)
+                list.add(
+                    CustomMessageBox(
+                        id = obj.getString("id"),
+                        label = obj.getString("label"),
+                        prefix = obj.optString("prefix", "")
+                    )
+                )
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+        return list
+    }
+
+    fun saveCustomMessageBoxes(list: List<CustomMessageBox>) {
+        try {
+            val array = JSONArray()
+            for (item in list) {
+                val obj = JSONObject()
+                obj.put("id", item.id)
+                obj.put("label", item.label)
+                obj.put("prefix", item.prefix)
+                array.put(obj)
+            }
+            sharedPrefs.edit().putString("custom_message_boxes", array.toString()).apply()
+            _customMessageBoxes.value = list
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+    }
+
+    fun addCustomMessageBox(label: String, prefix: String) {
+        val currentList = _customMessageBoxes.value.toMutableList()
+        currentList.add(
+            CustomMessageBox(
+                id = java.util.UUID.randomUUID().toString(),
+                label = label,
+                prefix = prefix
+            )
+        )
+        saveCustomMessageBoxes(currentList)
+    }
+
+    fun deleteCustomMessageBox(id: String) {
+        val currentList = _customMessageBoxes.value.filter { it.id != id }
+        saveCustomMessageBoxes(currentList)
+    }
+
+    fun sendCustomMessage(prefix: String, message: String) {
+        bluetoothManager.sendCommand("$prefix$message")
     }
 }
