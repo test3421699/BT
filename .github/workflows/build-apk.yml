@@ -8,6 +8,8 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
     - name: Checkout Source Code
       uses: actions/checkout@v4
@@ -68,8 +70,34 @@ jobs:
           gradle assembleDebug --no-daemon --stacktrace
         fi
 
+        # Copy APK to root so the artifact zip has no nested folders
+        APK_PATH=$(find . -path "*/build/outputs/apk/debug/*.apk" | head -n 1)
+        if [ -n "$APK_PATH" ]; then
+          cp "$APK_PATH" ./app-debug.apk
+          ls -lh ./app-debug.apk
+        else
+          echo "APK not found!"
+          exit 1
+        fi
+
     - name: Upload APK Artifact
       uses: actions/upload-artifact@v4
       with:
         name: RC
-        path: "**/build/outputs/apk/debug/*.apk"
+        path: app-debug.apk
+        compression-level: 0
+
+    - name: Publish Direct APK Download (GitHub Release)
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        RELEASE_TAG="latest"
+        NOTES="Direct APK download (no ZIP extraction needed). Build #${{ github.run_number }} (${{ github.sha }})"
+        if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+          gh release upload "$RELEASE_TAG" ./app-debug.apk --clobber
+          gh release edit "$RELEASE_TAG" --title "Latest RC Car Controller APK" --notes "$NOTES"
+        else
+          gh release create "$RELEASE_TAG" ./app-debug.apk \
+            --title "Latest RC Car Controller APK" \
+            --notes "$NOTES"
+        fi
